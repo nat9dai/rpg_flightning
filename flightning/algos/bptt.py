@@ -73,7 +73,7 @@ def train(
     def _train(runner_state: RunnerState):
         def epoch_fn(epoch_state: RunnerState, _unused):
 
-            @partial(jax.value_and_grad, has_aux=True)
+            @partial(jax.value_and_grad, has_aux=True) # compute loss (forward) and grad (backward)
             def loss_fn(params, runner_state: RunnerState):
 
                 def rollout(runner_state: RunnerState):
@@ -85,7 +85,8 @@ def train(
                         )
 
                         # get action
-                        action = train_state.apply_fn(params, last_obs)
+                        # policy forward pass
+                        action = train_state.apply_fn(params, last_obs) # Neural network
 
                         # env step
                         key, key_ = jax.random.split(key)
@@ -97,16 +98,25 @@ def train(
                             _terminated,
                             _truncated,
                             info,
-                        ) = env.step(env_state, action, key_step)
+                        ) = env.step(env_state, action, key_step) # Physics simulation
+                        # This env.step() calls:
+                        # -> hovering_state_env.step() (for example)
+                        #   -> quadrotor_obj.step() (full dynamics model)
+                        #       -> _step(state, f_d, omega_d, dt)  ← FORWARD PASS (full model)
+
+                        # update runner state
                         runner_state = RunnerState(
                             train_state, env_state, obs, key, epoch_idx
                         )
 
+                        # return state and reward
                         return (
                             runner_state,
                             TrajectoryState(reward=reward),
                         )
 
+                    # scan over num_steps_per_epoch timesteps
+                    # jax.lax.scan loops num_steps_per_epoch times
                     runner_state, trajectory = jax.lax.scan(
                         step_fn, runner_state, None, num_steps_per_epoch
                     )

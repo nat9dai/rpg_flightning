@@ -245,6 +245,7 @@ class Quadrotor:
             if dt <= 0.0:
                 return state
 
+            # 20 sub-steps for low-level controller and dynamics
             def control_fn(state, _unused):
                 """
                 Low-level controller and dynamics.
@@ -260,13 +261,13 @@ class Quadrotor:
                 )
                 return state, None
 
-            N = np.ceil(dt / self._dt_low_level).item()
+            N = np.ceil(dt / self._dt_low_level).item() # N = 20 for dt=0.02 dt_low_level=0.001
             # check if dt is a multiple of dt_low_level
             assert np.isclose(
                 N * self._dt_low_level, dt
             ), f"dt ({dt}) must be a multiple of dt_low_level ({self._dt_low_level})"
 
-            state_new, _ = jax.lax.scan(control_fn, state, length=N)
+            state_new, _ = jax.lax.scan(control_fn, state, length=N) # only return final state
 
             return state_new
 
@@ -280,8 +281,10 @@ class Quadrotor:
             state_dot, f_d_dot, omega_d_dot = tangents
             p_dot, R_dot, v_dot = state_dot.p, state_dot.R, state_dot.v
 
+            # forward pass (still use full model)
             state_new = _step(state, f_d, omega_d, dt)
 
+            # backward pass (use simplified surrogate model)
             primals_simple = (p, R, v, f_d / self._mass, omega_d, dt)
             tangents_simple = (
                 p_dot,
@@ -302,6 +305,12 @@ class Quadrotor:
                 p=p_tan, R=R_tan,
                 v=v_tan, dr_key=state.dr_key
             )
+            # state_dot_new = state_dot.replace(
+            #     p=p_tan,
+            #     R=R_tan,
+            #     v=v_tan,
+            #     dr_key=jnp.zeros((), dtype=jax.dtypes.float0),  # ✅ no derivative for keys
+            # )
 
             return state_new, state_dot_new
 
@@ -319,6 +328,7 @@ class Quadrotor:
         key_thrust, key_drag = jax.random.split(state.dr_key)
 
         # position
+        # discretised dynamics through forward Euler
         p_new = p + dt * v
 
         # orientation
@@ -343,6 +353,7 @@ class Quadrotor:
         f_vec = jnp.array([0, 0, jnp.sum(f)]) + f_drag
         acc = self._gravity + R @ f_vec / self._mass
         v_new = v + dt * acc
+        # discretised dynamics through forward Euler
 
         # angular acceleration
         dmotor_omega = 1 / self._motor_tau * (motor_omega_d - motor_omega)
@@ -361,6 +372,7 @@ class Quadrotor:
                 tau - jnp.cross(omega, J @ omega) + inertia_torque
         )
         omega_new = omega + dt * domega_new
+        # discretised dynamics through forward Euler
 
         # motor dynamics
         motor_omega_new = (motor_omega - motor_omega_d) * jnp.exp(
@@ -395,8 +407,10 @@ class Quadrotor:
             omega, self.inertial_matrix() @ omega
         )
         alpha = jnp.concatenate([f_T[None], body_torques_cmd])
+        # Convert [thrist, torque_x, torque_y, torque_z] to 4 motor thrusts
         f_cmd = self.allocation_matrix_inv @ alpha
         f_cmd = jnp.clip(f_cmd, self._thrust_min, self._thrust_max)
+        # Convert thrust to motor speed
         motor_omega_d = jnp.sqrt(f_cmd / self._thrust_map[0])
         motor_omega_d = jnp.clip(
             motor_omega_d, self._motor_omega_min, self._motor_omega_max

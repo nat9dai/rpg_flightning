@@ -5,6 +5,18 @@ from jax import numpy as jnp
 from flightning.utils.math import rotation_matrix_from_vector
 from flightning.utils.pytrees import field_jnp, CustomPyTree
 
+"""Simplified quadrotor dynamics model for reverse pass
+❌ No low-level controller
+❌ No motor dynamics
+❌ No 20 sub-steps (single step!)
+❌ No aerodynamic drag
+❌ No gyroscopic effects
+❌ No motor lag
+
+✅ Basic kinematics (position, velocity)
+✅ Thrust-to-acceleration conversion
+✅ Rotation dynamics
+"""
 
 @jdc.pytree_dataclass
 class QuadrotorSimpleState(CustomPyTree):
